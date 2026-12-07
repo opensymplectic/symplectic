@@ -1,0 +1,13 @@
+[package]
+name = "symplectic"
+version = "0.1.0"
+edition = "2024"
+description = "Symplectic linear algebra and structured matrix decompositions."
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/opensymplectic/symplectic"
+readme = "README.md"
+keywords = ["symplectic", "linear-algebra", "numerics", "mathematics"]
+categories = ["mathematics", "science"]
+publish = false
+
+[dependencies]
