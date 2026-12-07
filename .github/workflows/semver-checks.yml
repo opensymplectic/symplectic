@@ -1,0 +1,39 @@
+name: API compatibility
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  semver:
+    name: SemVer checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check for declared breaking change
+        id: policy
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          if [[ "$PR_TITLE" =~ ^[^:]+!: ]] && [[ "$PR_BODY" == *"BREAKING CHANGE:"* ]]; then
+            echo "declared=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::Breaking API change declared; maintainer must review compatibility."
+          else
+            echo "declared=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Check compatibility against PR base
+        if: steps.policy.outputs.declared != 'true'
+        uses: obi1kenobi/cargo-semver-checks-action@ca1782ea2c032f531b2c3fc696c447fa4962536d # v2
+        with:
+          package: symplectic
+          baseline-rev: ${{ github.event.pull_request.base.sha }}
+          feature-group: all-features
+          release-type: minor
