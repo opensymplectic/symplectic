@@ -1,0 +1,90 @@
+name: Release candidate
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish after validation (requires release setup)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-candidate
+  cancel-in-progress: false
+
+jobs:
+  regression:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/regression.yml
+
+  package:
+    name: Validate packaged crate
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - run: rustup update stable && rustup default stable
+      - name: Package and test
+        run: |
+          cargo package --all-features
+          mkdir -p candidate
+          cp target/package/*.crate candidate/
+          tar -xzf candidate/*.crate -C candidate
+          cargo test --release --all-features --manifest-path candidate/symplectic-*/Cargo.toml
+          cargo metadata --format-version 1 > candidate/metadata.json
+          git rev-parse HEAD > candidate/commit.txt
+          rustc -Vv > candidate/toolchain.txt
+          (cd candidate && sha256sum *.crate > SHA256SUMS)
+          rm -rf candidate/symplectic-*/
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: release-candidate-${{ github.sha }}
+          path: candidate/
+          if-no-files-found: error
+
+  publish:
+    name: Publish validated release
+    if: github.ref == 'refs/heads/main' && inputs.publish && vars.RELEASE_ENABLED == 'true'
+    needs: [regression, package]
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+      pull-requests: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - run: rustup update stable && rustup default stable
+      - name: Verify release commit and manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE: ${{ github.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$CANDIDATE"
+          gh api "repos/$GITHUB_REPOSITORY/commits/$CANDIDATE/pulls" |
+            jq -e --arg sha "$CANDIDATE" 'any(.[]; .merged_at != null and .merge_commit_sha == $sha and .base.ref == "main" and (.head.ref | startswith("release-plz-")))'
+          cargo metadata --no-deps --format-version 1 |
+            jq -e '.packages[] | select(.name == "symplectic") | (.publish == null or (.publish | index("crates-io") != null))'
+      - name: Publish with release-plz
+        id: release
+        uses: release-plz/action@9e6a522cd311cdbedafbbb111a9aa82d2f97f90b # v0.5
+        with:
+          command: release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Verify release created
+        if: steps.release.outputs.releases_created != 'true'
+        run: |
+          echo "No release was created; check registry and tag state before retrying."
+          exit 1
